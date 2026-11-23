@@ -300,7 +300,8 @@ function compute(d) {
 
   // תשלומים שנכנסו בפועל: רק עם תאריך כניסה לבנק וחשבון (אסמכתא בלי אלה אינה תנועת מזומן)
   const receipts = d.payments.filter((p) => regOk(p) && toDate(p["תאריך כניסה לבנק"]) && ACCOUNTS.some((a) => a.key === p["חשבון"]))
-    .map((p) => ({ date: toDate(p["תאריך כניסה לבנק"]), account: p["חשבון"], amount: toNum(p["סכום שנכנס (₪)"]) || 0, label: `תקבול ${p["מזהה קבוע"]}` }));
+    .map((p) => ({ date: toDate(p["תאריך כניסה לבנק"]), account: p["חשבון"], amount: toNum(p["סכום שנכנס (₪)"]) || 0, label: `תקבול ${p["מזהה קבוע"]}`,
+      who: (String(p["הערות"] || "").match(/^(?:המבצע:\s*)?([^;]{2,40});/) || [])[1] || "" }));
 
   return { receipts, accounts, infoOnly, cardCharges, pendingCards, expected, expectedPast, expectedNoDate, debts, receivables, known30, review, timing: d.timing };
 }
@@ -512,6 +513,19 @@ function viewHome(c) {
       `<div class="row link" data-goto="forecast"><div class="main small">לתחזית המלאה</div><span class="chev">‹</span></div></div>`;
   }
 
+  // כסף שהתקבל לאחרונה: כדי שיהיה ברור שהוא נקלט, גם כשהוא כבר כלול בצילום היתרה ולכן לא מופיע כאירוע בתחזית
+  if (F) {
+    const since = addDays(F.today, -14);
+    const recent = c.receipts.map((p) => ({ ...p, d: isoD(p.date) })).filter((p) => p.d >= since).sort((a, b) => b.d.localeCompare(a.d));
+    if (recent.length) html += `<div class="card"><h2>התקבל ב-14 הימים האחרונים · ${money(recent.reduce((t, p) => t + p.amount, 0))}</h2>` +
+      recent.map((p) => {
+        const st = F.start[p.account];
+        const inBal = st && p.d <= st.date;
+        return `<div class="row"><div class="main"><div class="title">${esc(p.label.replace("תקבול ", ""))}${p.who ? " · " + esc(p.who) : ""}</div>
+          <div class="sub">${fmtDate(p.date)} · ${esc(p.account)} · ${inBal ? (p.d === st.date ? "באותו יום כמו צילום היתרה, נחשב ככלול בה" : "כלול כבר ביתרה") : "נוסף לתחזית (אחרי צילום היתרה)"}</div></div>
+          <div class="pos">${money(p.amount)}</div></div>`;
+      }).join("") + `</div>`;
+  }
   html += `<button class="btn secondary block" data-sub="import" style="margin-bottom:12px">ייבוא קבצים</button>`;
   const debtTotal = c.debts.reduce((t, x) => t + x.open, 0);
   const recTotal = c.receivables.reduce((t, x) => t + x.open, 0);
