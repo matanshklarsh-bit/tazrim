@@ -285,10 +285,11 @@ function compute(d) {
     if (open <= 0) { flag(TABS.owed, r, "מסומנת פתוחה אבל השיוכים מכסים את הסכום"); return; }
     receivables.push({
       id: r["מזהה קבוע"], client: r["לקוח"], invoice: r["מספר חשבונית"], proforma: r["מספר חשבון עסקה"],
-      amount, open, proformaDate, age: proformaDate ? dayDiff(today, proformaDate) : null, status: st, noticeDate: toDate(r["תאריך הודעת תשלום"]), invDate: toDate(r["תאריך חשבונית"])
+      amount, open, proformaDate, age: proformaDate ? dayDiff(today, proformaDate) : null, status: st, noticeDate: toDate(r["תאריך הודעת תשלום"]), invDate: toDate(r["תאריך חשבונית"]), dueDate: toDate(r["מועד לפי הסכם"])
     });
   });
-  receivables.sort((a, b) => (a.proformaDate ? a.proformaDate.getTime() : Infinity) - (b.proformaDate ? b.proformaDate.getTime() : Infinity));
+  const docDate = (x) => x.proformaDate || x.invDate || x.dueDate;
+  receivables.sort((a, b) => (docDate(a) ? docDate(a).getTime() : Infinity) - (docDate(b) ? docDate(b).getTime() : Infinity));
 
   // חיובים ידועים ב-30 הימים הקרובים לכל חשבון (כרטיסים וחיובים צפויים מהגיליון בלבד)
   const horizon = new Date(today); horizon.setDate(horizon.getDate() + 30);
@@ -364,7 +365,7 @@ function computeForecast(c) {
     if (bankImp && (!start[a.key] || bankImp.lastBalance.date > start[a.key].date)) start[a.key] = { date: bankImp.lastBalance.date, bal: bankImp.lastBalance.amount, src: "קובץ בנק" };
   }
   const recurring = detectRecurring(state.bank, today);
-  const receivables = optimisticDates(expectReceivables(c.receivables.map((r) => ({ ...r, proformaDate: r.proformaDate ? isoD(r.proformaDate) : null, invDate: r.invDate ? isoD(r.invDate) : null, noticeDate: r.noticeDate ? isoD(r.noticeDate) : null })), c.timing, today), today);
+  const receivables = optimisticDates(expectReceivables(c.receivables.map((r) => ({ ...r, proformaDate: r.proformaDate ? isoD(r.proformaDate) : null, invDate: r.invDate ? isoD(r.invDate) : null, noticeDate: r.noticeDate ? isoD(r.noticeDate) : null, dueDate: r.dueDate ? isoD(r.dueDate) : null })), c.timing, today), today);
   const sheet = {
     cardCharges: c.cardCharges.map((x) => ({ card: x.card, amount: x.amount, due: isoD(x.due), account: x.account })),
     expected: c.expected.map((e) => ({ ...e, early: e.early ? isoD(e.early) : null, late: e.late ? isoD(e.late) : null })),

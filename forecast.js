@@ -125,8 +125,10 @@ export function buildEvents({ start, horizonEnd, recurring, sheet, overrides = {
 export const OPT_DAYS = 60;
 const shotef30 = (d) => { const x = D(d); const end = new Date(x.getFullYear(), x.getMonth() + 1, 0, 12); return addDays(iso(end), 30); };
 export function optimisticDates(recs, today) {
-  const cand = recs.filter((r) => !r.expected && (r.proformaDate || r.invDate) && shotef30(r.proformaDate || r.invDate) < today)
-    .sort((a, b) => (a.proformaDate || a.invDate).localeCompare(b.proformaDate || b.invDate));
+  // מועמדים: מסמך שהמועד שלו בגיליון (עמודה G) עבר. בלי מועד בגיליון: עבר שוטף+30 מתאריך המסמך
+  const doc = (r) => r.proformaDate || r.invDate || r.dueDate;
+  const cand = recs.filter((r) => !r.expected && !r.noticeDate && (r.dueDate ? r.dueDate < today : doc(r) && shotef30(doc(r)) < today))
+    .sort((a, b) => doc(a).localeCompare(doc(b)));
   const n = cand.length;
   cand.forEach((r, i) => { r.optimistic = addDays(today, n === 1 ? 1 : 1 + Math.round(i * (OPT_DAYS - 1) / (n - 1))); });
   return recs;
@@ -141,6 +143,8 @@ export function expectReceivables(receivables, timing, today) {
       const exp = addDays(r.noticeDate, 2) > today ? addDays(r.noticeDate, 2) : addDays(today, 1);
       return { ...r, expected: exp, overdue: false, expectedRaw: exp, basis: `הודעת תשלום מ-${+r.noticeDate.slice(8)}.${+r.noticeDate.slice(5, 7)}, הזיכוי טרם אומת` };
     }
+    // מועד בגיליון (עמודה G): לפי הוראת מתן מ-27.11, שוטף+60 כברירת מחדל, או מוקדם/מאוחר יותר אם המסמך קובע. גובר על החציון
+    if (r.dueDate) return { ...r, expected: r.dueDate >= today ? r.dueDate : null, overdue: r.dueDate < today, expectedRaw: r.dueDate, basis: "לפי המועד בגיליון (שוטף+60, הנחה)" };
     if (!r.proformaDate) return { ...r, expected: null, basis: "אין בסיס להערכה" };
     const t = timing.find((x) => x["לקוח"] === r.client && +x["מספר שרשראות"] >= 3);
     const days = t ? +t["חציון (ימים)"] : gDays;
