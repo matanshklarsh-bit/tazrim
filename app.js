@@ -380,7 +380,10 @@ function computeForecast(c) {
     const expected = full("expected"), worst = full("worst"), opt = full("opt");
     // ההמלצות והנקודה הנמוכה במסך הבית: 30 יום. רחוק מזה התחזית נשלטת ע"י הכנסות שעוד לא ידועות.
     const inH = (sr) => sr.filter((p) => p.date <= addDays(today, ADVICE_DAYS));
-    return { ...a, expected, worst, opt, lowExp: lowPoint(inH(expected)), lowWorst: lowPoint(inH(worst)), lowOpt: lowPoint(inH(opt)) };
+    const lowWorst = lowPoint(inH(worst));
+    // באופטימי היתרה רק עולה, ולכן הנקודה הנמוכה תמיד היום. מציגים את היתרה האופטימית באותו תאריך של הנקודה הנמוכה במחמיר.
+    const lowOpt = opt.find((p) => p.date === lowWorst.date) || lowWorst;
+    return { ...a, expected, worst, opt, lowExp: lowPoint(inH(expected)), lowWorst, lowOpt };
   });
   const advice = st.limits && accts.length === 2 ? transferAdvice(accts.map((a) => ({ ...a, worst: a.worst.filter((p) => p.date <= addDays(today, ADVICE_DAYS)) })), st.limits, st.cushion || 0) : [];
   return { today, start, events, recurring, accts, advice, receivables, car: carEvents(today, horizonEnd), niroError: state.niro?.error || null };
@@ -495,7 +498,7 @@ function viewHome(c) {
       ${fa ? `<div class="small" style="margin-top:8px">נקודה נמוכה ב-${ADVICE_DAYS} יום:</div>
         <div class="small">מחמיר: ${money(fa.lowWorst.bal)} ב-${fmtDate(toDate(fa.lowWorst.date))}</div>
         <div class="small">צפוי: ${money(fa.lowExp.bal)} ב-${fmtDate(toDate(fa.lowExp.date))}</div>
-        ${fa.lowOpt.bal !== fa.lowExp.bal || fa.lowOpt.date !== fa.lowExp.date ? `<div class="small">אופטימי: ${money(fa.lowOpt.bal)} ב-${fmtDate(toDate(fa.lowOpt.date))}</div>` : ""}
+        ${fa.opt.some((p, i) => p.bal !== fa.expected[i].bal) ? `<div class="small">אופטימי באותו תאריך: ${money(fa.lowOpt.bal)} ב-${fmtDate(toDate(fa.lowOpt.date))}</div>` : ""}
         ${limit ? `<div class="small muted">מרווח מהמסגרת במחמיר: ${money(fa.lowWorst.bal + limit)}</div>` : ""}` : ""}
     </div>`;
   }).join("") + `</div>`;

@@ -55,14 +55,14 @@ export function viewForecast(F, settings) {
     const l = lim[a.limitKey];
     if (l) { refs.push({ y: -l, color: "#c0392b", label: "מסגרת" }); if (cushion) refs.push({ y: -l + cushion, color: "#b7791f", label: "כרית", dash: "4 3" }); }
   }
-  const lw = low(worst), le = low(exp), lo = low(opt);
+  const lw = low(worst), le = low(exp), lo = opt.find((p) => p.date === lw.date) || lw;
   const hasOpt = opt.some((p, i) => p.bal !== exp[i].bal);
   html += `<div class="card">
     ${chart([...(hasOpt ? [{ data: opt, color: "#1e8e4e", mark: lo }] : []), { data: exp, color: "#1f3a5f", mark: le }, { data: worst, color: "#c0392b", dash: "5 4", mark: lw }], refs)}
     <div class="legend small">${hasOpt ? '<span><i style="background:#1e8e4e"></i>אופטימי (כל החובות)</span>' : ""}<span><i style="background:#1f3a5f"></i>צפוי</span><span><i class="dash"></i>מחמיר</span></div>
     <div class="row"><div class="main">נקודה נמוכה, מחמיר</div><div>${money(lw.bal)} <span class="muted small">${dmy(lw.date)}</span></div></div>
     <div class="row"><div class="main">נקודה נמוכה, צפוי</div><div>${money(le.bal)} <span class="muted small">${dmy(le.date)}</span></div></div>
-    ${hasOpt ? `<div class="row"><div class="main">נקודה נמוכה, אופטימי</div><div>${money(lo.bal)} <span class="muted small">${dmy(lo.date)}</span></div></div>` : ""}
+    ${hasOpt ? `<div class="row"><div class="main">אופטימי, באותו תאריך</div><div>${money(lo.bal)} <span class="muted small">${dmy(lo.date)}</span></div></div>` : ""}
     ${fstate.acct === "מאוחד" ? `<div class="muted small">במאוחד אין קו מסגרת, כי כל חשבון נבדק מול המסגרת שלו.</div>` : ""}
     <div class="muted small">נקודת התחלה: ${accKeys.map((k) => `${esc(k)} ${money(F.start[k].bal)} (${esc(F.start[k].src)}, ${dmy(F.start[k].date)})`).join(" · ")}</div></div>`;
 
