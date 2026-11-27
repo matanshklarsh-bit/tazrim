@@ -11,7 +11,7 @@ import {
   getFirestore, doc, getDoc, setDoc, getDocs, collection, query, where
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { viewImport, bindImport, loadImports, freshness, viewTxns, bindTxns } from "./importer.js";
-import { detectRecurring, buildEvents, series, lowPoint, expectReceivables, transferAdvice, iso as isoD, addDays } from "./forecast.js";
+import { detectRecurring, buildEvents, series, lowPoint, expectReceivables, optimisticDates, transferAdvice, iso as isoD, addDays } from "./forecast.js";
 import { viewForecast, bindForecast, viewRecurring, bindRecurring } from "./fviews.js";
 
 const firebaseConfig = {
@@ -285,7 +285,7 @@ function compute(d) {
     if (open <= 0) { flag(TABS.owed, r, "מסומנת פתוחה אבל השיוכים מכסים את הסכום"); return; }
     receivables.push({
       id: r["מזהה קבוע"], client: r["לקוח"], invoice: r["מספר חשבונית"], proforma: r["מספר חשבון עסקה"],
-      amount, open, proformaDate, age: proformaDate ? dayDiff(today, proformaDate) : null, status: st, noticeDate: toDate(r["תאריך הודעת תשלום"])
+      amount, open, proformaDate, age: proformaDate ? dayDiff(today, proformaDate) : null, status: st, noticeDate: toDate(r["תאריך הודעת תשלום"]), invDate: toDate(r["תאריך חשבונית"])
     });
   });
   receivables.sort((a, b) => (a.proformaDate ? a.proformaDate.getTime() : Infinity) - (b.proformaDate ? b.proformaDate.getTime() : Infinity));
@@ -364,7 +364,7 @@ function computeForecast(c) {
     if (bankImp && (!start[a.key] || bankImp.lastBalance.date > start[a.key].date)) start[a.key] = { date: bankImp.lastBalance.date, bal: bankImp.lastBalance.amount, src: "קובץ בנק" };
   }
   const recurring = detectRecurring(state.bank, today);
-  const receivables = expectReceivables(c.receivables.map((r) => ({ ...r, proformaDate: r.proformaDate ? isoD(r.proformaDate) : null, noticeDate: r.noticeDate ? isoD(r.noticeDate) : null })), c.timing, today);
+  const receivables = optimisticDates(expectReceivables(c.receivables.map((r) => ({ ...r, proformaDate: r.proformaDate ? isoD(r.proformaDate) : null, invDate: r.invDate ? isoD(r.invDate) : null, noticeDate: r.noticeDate ? isoD(r.noticeDate) : null })), c.timing, today), today);
   const sheet = {
     cardCharges: c.cardCharges.map((x) => ({ card: x.card, amount: x.amount, due: isoD(x.due), account: x.account })),
     expected: c.expected.map((e) => ({ ...e, early: e.early ? isoD(e.early) : null, late: e.late ? isoD(e.late) : null })),
@@ -376,11 +376,11 @@ function computeForecast(c) {
   const accts = ACCOUNTS.filter((a) => start[a.key]).map((a) => {
     const evs = events.filter((e) => e.account === a.key);
     // הסדרה מתחילה היום (אירועים שבין הצילום להיום כבר נכללים בה)
-    const full = (exp) => series(start[a.key].bal, start[a.key].date, evs, horizonEnd, exp).filter((p) => p.date >= today);
-    const expected = full(true), worst = full(false);
+    const full = (mode) => series(start[a.key].bal, start[a.key].date, evs, horizonEnd, mode).filter((p) => p.date >= today);
+    const expected = full("expected"), worst = full("worst"), opt = full("opt");
     // ההמלצות והנקודה הנמוכה במסך הבית: 30 יום. רחוק מזה התחזית נשלטת ע"י הכנסות שעוד לא ידועות.
     const inH = (sr) => sr.filter((p) => p.date <= addDays(today, ADVICE_DAYS));
-    return { ...a, expected, worst, lowExp: lowPoint(inH(expected)), lowWorst: lowPoint(inH(worst)) };
+    return { ...a, expected, worst, opt, lowExp: lowPoint(inH(expected)), lowWorst: lowPoint(inH(worst)), lowOpt: lowPoint(inH(opt)) };
   });
   const advice = st.limits && accts.length === 2 ? transferAdvice(accts.map((a) => ({ ...a, worst: a.worst.filter((p) => p.date <= addDays(today, ADVICE_DAYS)) })), st.limits, st.cushion || 0) : [];
   return { today, start, events, recurring, accts, advice, receivables, car: carEvents(today, horizonEnd), niroError: state.niro?.error || null };
@@ -495,6 +495,7 @@ function viewHome(c) {
       ${fa ? `<div class="small" style="margin-top:8px">נקודה נמוכה ב-${ADVICE_DAYS} יום:</div>
         <div class="small">מחמיר: ${money(fa.lowWorst.bal)} ב-${fmtDate(toDate(fa.lowWorst.date))}</div>
         <div class="small">צפוי: ${money(fa.lowExp.bal)} ב-${fmtDate(toDate(fa.lowExp.date))}</div>
+        ${fa.lowOpt.bal !== fa.lowExp.bal || fa.lowOpt.date !== fa.lowExp.date ? `<div class="small">אופטימי: ${money(fa.lowOpt.bal)} ב-${fmtDate(toDate(fa.lowOpt.date))}</div>` : ""}
         ${limit ? `<div class="small muted">מרווח מהמסגרת במחמיר: ${money(fa.lowWorst.bal + limit)}</div>` : ""}` : ""}
     </div>`;
   }).join("") + `</div>`;

@@ -113,11 +113,25 @@ export function buildEvents({ start, horizonEnd, recurring, sheet, overrides = {
     ev.push({ date: p.date, account: p.account, amount: p.amount, label: p.label, type: "receipt", certainty: "measured", src: "גיליון: תשלומים (אחרי צילום היתרה)" });
   // תקבולים: רק בתרחיש הצפוי
   for (const r of sheet.receivables) if (r.expected && start["עסקי 151"] && after("עסקי 151", r.expected) && r.expected >= today)
-    ev.push({ date: r.expected, account: "עסקי 151", amount: r.open, label: r.client, type: "receipt", certainty: "estimate", basis: r.basis, src: "גיליון: חייבים לי", expectedOnly: true });
+    ev.push({ date: r.expected, account: "עסקי 151", amount: r.open, label: r.client, type: "receipt", certainty: "estimate", basis: r.basis, src: "גיליון: חייבים לי", expectedOnly: true, ref: r.proforma || r.invoice });
+  for (const r of sheet.receivables) if (r.optimistic && start["עסקי 151"] && after("עסקי 151", r.optimistic))
+    ev.push({ date: r.optimistic, account: "עסקי 151", amount: r.open, label: r.client, type: "receipt", certainty: "estimate", basis: `באיחור, בפיזור על ${OPT_DAYS} יום`, src: "גיליון: חייבים לי", optimisticOnly: true, ref: r.proforma || r.invoice });
   return ev.sort((a, b) => a.date.localeCompare(b.date) || a.amount - b.amount);
 }
 
 // מועד צפוי לחוב לקוח: תאריך חשבון העסקה + חציון זמני התשלום (אישי מ-3 מקרים ומעלה, אחרת כללי)
+// תרחיש אופטימי: כל חוב פתוח שעבר שוטף+30 ועדיין אין לו מועד צפוי בתרחיש הצפוי (באיחור או בלי בסיס),
+// משולם בפיזור על פני OPT_DAYS הימים הקרובים, הישן קודם.
+export const OPT_DAYS = 60;
+const shotef30 = (d) => { const x = D(d); const end = new Date(x.getFullYear(), x.getMonth() + 1, 0, 12); return addDays(iso(end), 30); };
+export function optimisticDates(recs, today) {
+  const cand = recs.filter((r) => !r.expected && (r.proformaDate || r.invDate) && shotef30(r.proformaDate || r.invDate) < today)
+    .sort((a, b) => (a.proformaDate || a.invDate).localeCompare(b.proformaDate || b.invDate));
+  const n = cand.length;
+  cand.forEach((r, i) => { r.optimistic = addDays(today, n === 1 ? 1 : 1 + Math.round(i * (OPT_DAYS - 1) / (n - 1))); });
+  return recs;
+}
+
 export function expectReceivables(receivables, timing, today) {
   const general = timing.find((t) => /כללי/.test(t["לקוח"]));
   const gDays = general ? +general["חציון (ימים)"] : 46;
@@ -137,9 +151,10 @@ export function expectReceivables(receivables, timing, today) {
 }
 
 // ---------- יתרה יומית ----------
-export function series(startBal, startDate, events, end, expectedScenario) {
+// mode: "worst" בלי תקבולים מוערכים, "expected" עם הצפויים, "opt" גם עם האופטימיים
+export function series(startBal, startDate, events, end, mode) {
   const out = []; let bal = startBal; let i = 0;
-  const evs = events.filter((e) => expectedScenario || !e.expectedOnly);
+  const evs = events.filter((e) => mode === "opt" || (!e.optimisticOnly && (mode === "expected" || !e.expectedOnly)));
   for (let d = startDate; d <= end; d = addDays(d, 1)) {
     while (i < evs.length && evs[i].date <= d) { if (evs[i].date > startDate) bal += evs[i].amount; i++; }
     out.push({ date: d, bal: r2(bal) });

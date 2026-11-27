@@ -107,3 +107,8 @@ select { width: 100%; padding: 10px; border: 1px solid var(--line); border-radiu
 .chk { display: flex; gap: 8px; align-items: center; }
 .chk input { width: 18px; height: 18px; }
 input.amt { width: 90px; padding: 6px; border: 1px solid var(--line); border-radius: 8px; font: inherit; direction: ltr; text-align: right; }
+.mrow { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; align-items: baseline; }
+.mrow.head { color: var(--muted); font-size: 12.5px; }
+details > summary.mrow { cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details[open] > summary.mrow { background: #f4f6f9; }

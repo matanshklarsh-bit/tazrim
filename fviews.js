@@ -43,36 +43,52 @@ export function viewForecast(F, settings) {
   let html = `<div class="card"><div class="seg">${["פרטי", "עסקי 151", "מאוחד"].map((a) => `<button data-facct="${a}" class="${fstate.acct === a ? "on" : ""}">${a}</button>`).join("")}</div>
     <div class="seg" style="margin-top:6px">${[30, 60, 90].map((h) => `<button data-fhor="${h}" class="${fstate.horizon === h ? "on" : ""}">${h} יום</button>`).join("")}</div></div>`;
   const cut = (s) => s.slice(0, fstate.horizon + 1);
-  let exp, worst, refs = [], accKeys;
+  let exp, worst, opt, refs = [], accKeys;
   if (fstate.acct === "מאוחד") {
     const [a, b] = F.accts;
     // במאוחד נוספות גם הוצאות הרכב מ-niro903, שלא משויכות לחשבון
     const carCum = (sr) => { let c = 0, i = 0; return sr.map((p) => { while (i < F.car.length && F.car[i].date <= p.date) c += F.car[i++].amount; return { date: p.date, bal: p.bal + c }; }); };
-    exp = cut(carCum(sumSeries(a.expected, b.expected))); worst = cut(carCum(sumSeries(a.worst, b.worst))); accKeys = [a.key, b.key];
+    exp = cut(carCum(sumSeries(a.expected, b.expected))); worst = cut(carCum(sumSeries(a.worst, b.worst))); opt = cut(carCum(sumSeries(a.opt, b.opt))); accKeys = [a.key, b.key];
   } else {
     const a = F.accts.find((x) => x.key === fstate.acct);
-    exp = cut(a.expected); worst = cut(a.worst); accKeys = [a.key];
+    exp = cut(a.expected); worst = cut(a.worst); opt = cut(a.opt); accKeys = [a.key];
     const l = lim[a.limitKey];
     if (l) { refs.push({ y: -l, color: "#c0392b", label: "מסגרת" }); if (cushion) refs.push({ y: -l + cushion, color: "#b7791f", label: "כרית", dash: "4 3" }); }
   }
-  const lw = low(worst), le = low(exp);
+  const lw = low(worst), le = low(exp), lo = low(opt);
+  const hasOpt = opt.some((p, i) => p.bal !== exp[i].bal);
   html += `<div class="card">
-    ${chart([{ data: exp, color: "#1f3a5f", mark: le }, { data: worst, color: "#c0392b", dash: "5 4", mark: lw }], refs)}
-    <div class="legend small"><span><i style="background:#1f3a5f"></i>צפוי (עם תקבולים)</span><span><i class="dash"></i>מחמיר (בלי תקבולים)</span></div>
+    ${chart([...(hasOpt ? [{ data: opt, color: "#1e8e4e", mark: lo }] : []), { data: exp, color: "#1f3a5f", mark: le }, { data: worst, color: "#c0392b", dash: "5 4", mark: lw }], refs)}
+    <div class="legend small">${hasOpt ? '<span><i style="background:#1e8e4e"></i>אופטימי (כל החובות)</span>' : ""}<span><i style="background:#1f3a5f"></i>צפוי</span><span><i class="dash"></i>מחמיר</span></div>
     <div class="row"><div class="main">נקודה נמוכה, מחמיר</div><div>${money(lw.bal)} <span class="muted small">${dmy(lw.date)}</span></div></div>
     <div class="row"><div class="main">נקודה נמוכה, צפוי</div><div>${money(le.bal)} <span class="muted small">${dmy(le.date)}</span></div></div>
+    ${hasOpt ? `<div class="row"><div class="main">נקודה נמוכה, אופטימי</div><div>${money(lo.bal)} <span class="muted small">${dmy(lo.date)}</span></div></div>` : ""}
     ${fstate.acct === "מאוחד" ? `<div class="muted small">במאוחד אין קו מסגרת, כי כל חשבון נבדק מול המסגרת שלו.</div>` : ""}
     <div class="muted small">נקודת התחלה: ${accKeys.map((k) => `${esc(k)} ${money(F.start[k].bal)} (${esc(F.start[k].src)}, ${dmy(F.start[k].date)})`).join(" · ")}</div></div>`;
 
   const end = exp[exp.length - 1]?.date;
+  // הכנסות לפי חודש: צפויות/נמדדות מול תוספת האופטימי
+  const inc = F.events.filter((e) => e.type === "receipt" && accKeys.includes(e.account) && e.date <= end);
+  if (inc.length) {
+    const months = {};
+    inc.forEach((e) => { const k = e.date.slice(0, 7); (months[k] ||= { base: 0, opt: 0, items: [] }); months[k][e.optimisticOnly ? "opt" : "base"] += e.amount; months[k].items.push(e); });
+    const mname = (k) => new Date(k + "-15").toLocaleDateString("he-IL", { month: "long", year: "numeric" });
+    const tot = Object.values(months).reduce((t, m) => ({ base: t.base + m.base, opt: t.opt + m.opt }), { base: 0, opt: 0 });
+    html += `<div class="card"><h2>הכנסות לפי חודש</h2>
+      <div class="mrow head"><span>חודש</span><span>צפוי</span><span>נוסף באופטימי</span><span>סה"כ</span></div>` +
+      Object.keys(months).sort().map((k) => { const m = months[k]; return `<details><summary class="mrow"><span>${esc(mname(k))}</span><span>${money(m.base)}</span><span>${money(m.opt)}</span><span><b>${money(m.base + m.opt)}</b></span></summary>
+        ${m.items.sort((a, b) => a.date.localeCompare(b.date)).map((e) => `<div class="row small"><div class="main">${esc(e.label)}${e.ref ? ` · ${esc(e.ref)}` : ""} <span class="tag ${e.optimisticOnly ? "" : e.certainty === "measured" ? "measured" : "estimate"}">${e.optimisticOnly ? "אופטימי" : e.certainty === "measured" ? "נמדד" : "צפוי"}</span><div class="sub">${dmy(e.date)} · ${esc(e.basis || e.src)}</div></div><div>${money(e.amount)}</div></div>`).join("")}</details>`; }).join("") +
+      `<div class="mrow head"><span>סה"כ</span><span>${money(tot.base)}</span><span>${money(tot.opt)}</span><span>${money(tot.base + tot.opt)}</span></div>
+      <div class="muted small">לחיצה על חודש מציגה את הלקוחות. האופטימי מניח שכל חוב שעבר שוטף+30 ישולם, בפיזור על 60 יום, הישן קודם.</div></div>`;
+  }
   const evs = F.events.filter((e) => accKeys.includes(e.account) && e.date <= end)
     .concat(fstate.acct === "מאוחד" ? F.car.filter((e) => e.date <= end) : []).sort((x, y) => x.date.localeCompare(y.date));
   // יתרה אחרי כל אירוע (תרחיש צפוי) לחשבון של האירוע
   const run = {}; accKeys.forEach((k) => { run[k] = F.start[k].bal; }); run["רכב"] = 0;
   html += `<div class="card"><h2>אירועים (${evs.length})</h2>` + (evs.length ? evs.map((e) => {
-    run[e.account] += e.amount;
+    if (!e.optimisticOnly) run[e.account] += e.amount;
     const [cls, txt] = CERT[e.certainty] || ["", ""];
-    return `<div class="row"><div class="main"><div class="title">${TYPE_ICON[e.type] || ""} ${esc(e.label)} <span class="tag ${cls}">${e.range ? `${dmy(e.range[0])}–${dmy(e.range[1])}` : txt}</span>${e.expectedOnly ? ' <span class="tag">רק בצפוי</span>' : ""}</div>
+    return `<div class="row"><div class="main"><div class="title">${TYPE_ICON[e.type] || ""} ${esc(e.label)} <span class="tag ${cls}">${e.range ? `${dmy(e.range[0])}–${dmy(e.range[1])}` : txt}</span>${e.expectedOnly ? ' <span class="tag">רק בצפוי</span>' : ""}${e.optimisticOnly ? ' <span class="tag">רק באופטימי</span>' : ""}</div>
       <div class="sub">${dmy(e.date)} · ${esc(e.account)}${e.basis ? " · " + esc(e.basis) : ""} · ${esc(e.src)}</div></div>
       <div style="text-align:left">${money(e.amount)}<div class="muted small">${e.account === "רכב" ? "" : money(run[e.account])}</div></div></div>`;
   }).join("") : `<div class="muted small">אין אירועים בטווח.</div>`) + `<div class="muted small" style="margin-top:6px">המספר הקטן = היתרה אחרי האירוע בתרחיש הצפוי.</div></div>`;
