@@ -13,6 +13,7 @@ import {
 import { viewImport, bindImport, loadImports, freshness, viewTxns, bindTxns } from "./importer.js";
 import { detectRecurring, buildEvents, series, lowPoint, expectReceivables, optimisticDates, transferAdvice, iso as isoD, addDays } from "./forecast.js";
 import { viewForecast, bindForecast, viewRecurring, bindRecurring } from "./fviews.js";
+import { exportForecast, EXPORT_TITLE } from "./export.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBxOsOGAgVoQkWAu2Qx6lsrFbfAJo6u5RQ",
@@ -28,6 +29,9 @@ const NIRO_CONFIG = { apiKey: "AIzaSyDfKga2DSpCfnm8T8HKZWBEqSZXLmZLCJs", authDom
 const INSURANCE_PAYMENTS = 12; // ביטוח משולם בתשלומים; ההנחה: 12 תשלומים חודשיים מיום החידוש
 const SHEET_ID = "1JpEHYmGRkkhvRZKCDXQjJ67uHyFetXwTHvrbpEeRhBg";
 const SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
+// כתיבה רק לקבצים שהאפליקציה עצמה יצרה (גיליון "תחזית מהאפליקציה")
+const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const TOKEN_VER = 2;
 const TABS = {
   balances: "יתרות",
   owe: "אני חייב",
@@ -49,6 +53,7 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const provider = new GoogleAuthProvider();
 provider.addScope(SHEETS_SCOPE);
+provider.addScope(DRIVE_FILE_SCOPE);
 provider.setCustomParameters({ prompt: "select_account" });
 
 const state = { user: null, settings: null, data: null, loadedAt: null, tab: "home", sub: "", imports: [], bank: [], niro: null, F: null, error: null };
@@ -89,12 +94,12 @@ const ago = (d) => {
 // ---------- טוקן לגיליון ----------
 function saveToken(cred) {
   if (!cred?.accessToken) return;
-  localStorage.setItem(TOKEN_KEY, JSON.stringify({ t: cred.accessToken, exp: Date.now() + 55 * 60 * 1000 }));
+  localStorage.setItem(TOKEN_KEY, JSON.stringify({ t: cred.accessToken, exp: Date.now() + 55 * 60 * 1000, v: TOKEN_VER }));
 }
 function getToken() {
   try {
     const o = JSON.parse(localStorage.getItem(TOKEN_KEY) || "null");
-    return o && o.exp > Date.now() ? o.t : null;
+    return o && o.v === TOKEN_VER && o.exp > Date.now() ? o.t : null;
   } catch { return null; }
 }
 function clearToken() { localStorage.removeItem(TOKEN_KEY); }
@@ -218,7 +223,7 @@ function compute(d) {
     const prev = cycles.get(key);
     if (!prev || (at && (!prev.at || at > prev.at))) {
       cycles.set(key, { card: r["חשבון או כרטיס"], amount: Math.abs(toNum(r["סכום (₪)"]) || 0), // חיוב הוא תמיד יציאה, גם אם נרשם עם מינוס
-         due, at, account: r["חשבון לחיוב"] });
+         due, at, account: r["חשבון לחיוב"], id: r["מזהה קבוע"] });
     }
   });
   const cardCharges = [...cycles.values()].filter((c) => c.due && c.due >= today).sort((a, b) => a.due - b.due);
@@ -228,11 +233,12 @@ function compute(d) {
   const expectedAll = [];
   d.expected.forEach((r) => {
     const st = (r["סטטוס"] || "").trim();
-    if (EXPECTED_CLOSED.includes(st)) return;
+    // "נכלל בחיוב כרטיס (BAL-xxxx)": כבר בתוך חיוב הבא המדוד של הכרטיס, לא נספר שוב
+    if (EXPECTED_CLOSED.includes(st) || st.startsWith("נכלל בחיוב כרטיס")) return;
     if (!EXPECTED_ACTIVE.includes(st)) { flag(TABS.expected, r, `סטטוס "${st || "ריק"}" לא מוכר`); return; }
     if (!regOk(r)) { flag(TABS.expected, r, `סטטוס רישום "${r["סטטוס רישום"] || "ריק"}"`); return; }
     expectedAll.push({
-      type: r["סוג"], period: r["תקופה"], amount: toNum(r["סכום (₪)"]),
+      id: r["מזהה קבוע"], type: r["סוג"], period: r["תקופה"], amount: toNum(r["סכום (₪)"]),
       early: toDate(r["מועד מוקדם"]), late: toDate(r["מועד מאוחר"]), basis: r["בסיס המועד"], account: r["חשבון לתשלום"]
     });
   });
@@ -301,7 +307,7 @@ function compute(d) {
 
   // תשלומים שנכנסו בפועל: רק עם תאריך כניסה לבנק וחשבון (אסמכתא בלי אלה אינה תנועת מזומן)
   const receipts = d.payments.filter((p) => regOk(p) && toDate(p["תאריך כניסה לבנק"]) && ACCOUNTS.some((a) => a.key === p["חשבון"]))
-    .map((p) => ({ date: toDate(p["תאריך כניסה לבנק"]), account: p["חשבון"], amount: toNum(p["סכום שנכנס (₪)"]) || 0, label: `תקבול ${p["מזהה קבוע"]}`,
+    .map((p) => ({ date: toDate(p["תאריך כניסה לבנק"]), account: p["חשבון"], amount: toNum(p["סכום שנכנס (₪)"]) || 0, label: `תקבול ${p["מזהה קבוע"]}`, id: p["מזהה קבוע"],
       who: (String(p["הערות"] || "").match(/^(?:המבצע:\s*)?([^;]{2,40});/) || [])[1] || "" }));
 
   return { receipts, accounts, infoOnly, cardCharges, pendingCards, expected, expectedPast, expectedNoDate, debts, receivables, known30, review, timing: d.timing };
@@ -367,7 +373,7 @@ function computeForecast(c) {
   const recurring = detectRecurring(state.bank, today);
   const receivables = optimisticDates(expectReceivables(c.receivables.map((r) => ({ ...r, proformaDate: r.proformaDate ? isoD(r.proformaDate) : null, invDate: r.invDate ? isoD(r.invDate) : null, noticeDate: r.noticeDate ? isoD(r.noticeDate) : null, dueDate: r.dueDate ? isoD(r.dueDate) : null })), c.timing, today), today);
   const sheet = {
-    cardCharges: c.cardCharges.map((x) => ({ card: x.card, amount: x.amount, due: isoD(x.due), account: x.account })),
+    cardCharges: c.cardCharges.map((x) => ({ card: x.card, amount: x.amount, due: isoD(x.due), account: x.account, id: x.id })),
     expected: c.expected.map((e) => ({ ...e, early: e.early ? isoD(e.early) : null, late: e.late ? isoD(e.late) : null })),
     expectedPast: c.expectedPast.map((e) => ({ ...e, early: e.early ? isoD(e.early) : null })),
     receipts: c.receipts.map((p) => ({ ...p, date: isoD(p.date) })),
@@ -565,6 +571,10 @@ function viewMore(c) {
   let html = `<div class="card" style="display:flex;gap:8px"><button class="btn" data-sub="import" style="flex:1">ייבוא קבצים</button>
     <button class="btn secondary" data-sub="txns" style="flex:1">תנועות</button></div>`;
   html += `<div class="card"><button class="btn secondary block" data-sub="recurring">קבועים (הוראות קבע, הלוואות, מינויים)</button></div>`;
+  const xs = state.exportStatus || {};
+  const xid = xs.id || s.exportSheetId;
+  html += `<div class="card"><h3>גיליון לנועה</h3><div class="small">${xs.busy ? "כותב…" : xs.error ? `<span class="neg">${esc(xs.error)}</span>` : xs.at ? `"${EXPORT_TITLE}" עודכן ב-${String(xs.at.getHours()).padStart(2, "0")}:${String(xs.at.getMinutes()).padStart(2, "0")}${xs.created ? " (נוצר עכשיו)" : ""}` : "עוד לא נכתב בפתיחה הזאת."}</div>
+    ${xid ? `<div class="small"><a href="https://docs.google.com/spreadsheets/d/${esc(xid)}" target="_blank" rel="noopener">פתיחת הגיליון</a></div>` : ""}</div>`;
   const R = state.F?.receivables || [];
   const recRow = (x, extra) => `<div class="row"><div class="main">
       <div class="title">${esc(x.client)}</div>
@@ -629,6 +639,24 @@ function showLogin(msg) {
 }
 function showError(msg) { state.error = msg; if (state.data) render(); else $view.innerHTML = `<div class="error">${esc(msg)}</div>`; }
 
+// גיליון "תחזית מהאפליקציה" לנועה: נכתב אחרי כל קריאה מוצלחת. כישלון לא עוצר את האפליקציה.
+async function runExport() {
+  const token = getToken();
+  if (!token || !state.F || !state.data || !state.settings) return;
+  state.exportStatus = { busy: true };
+  try {
+    const r = await exportForecast(token, state.settings.exportSheetId, state.F, state.data, state.settings);
+    if (r.id !== state.settings.exportSheetId) {
+      const st = { ...state.settings, exportSheetId: r.id };
+      await setDoc(doc(db, "settings", "main"), st); state.settings = st;
+    }
+    state.exportStatus = { at: new Date(), id: r.id, created: r.created };
+  } catch (e) {
+    state.exportStatus = { error: e.status === 403 || e.status === 401 ? "אין הרשאת כתיבה. צריך להתחבר מחדש ולאשר את ההרשאה החדשה." : "הכתיבה לגיליון נכשלה. ינוסה שוב ברענון הבא." };
+  }
+  if (state.tab === "more" && !state.sub) render();
+}
+
 async function load() {
   $view.innerHTML = `<div class="center muted">קורא את הגיליון…</div>`;
   state.error = null;
@@ -656,6 +684,7 @@ async function load() {
     state.loadedAt = new Date();
     $tabs.hidden = false; $refresh.hidden = false;
     render();
+    runExport();
   } catch (e) {
     showError("קריאת הגיליון נכשלה. נסה לרענן.");
   }

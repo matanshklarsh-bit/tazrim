@@ -69,13 +69,13 @@ export function buildEvents({ start, horizonEnd, recurring, sheet, overrides = {
   const after = (acc, d) => d > start[acc].date && d <= horizonEnd;
 
   for (const c of sheet.cardCharges) if (start[c.account] && after(c.account, c.due))
-    ev.push({ date: c.due, account: c.account, amount: -c.amount, label: c.card, type: "card", certainty: "measured", src: "גיליון: יתרות" });
+    ev.push({ date: c.due, account: c.account, amount: -c.amount, label: c.card, type: "card", certainty: "measured", src: "גיליון: יתרות", ref: c.id });
   for (const e of sheet.expected) if (start[e.account] && e.early && after(e.account, e.early))
     ev.push({ date: e.early, account: e.account, amount: -e.amount, label: e.type, type: "tax", certainty: e.late && e.late !== e.early ? "range" : "estimate",
-      range: e.late && e.late !== e.early ? [e.early, e.late] : null, src: `גיליון: חיובים צפויים (${e.basis || ""})` });
+      range: e.late && e.late !== e.early ? [e.early, e.late] : null, src: `גיליון: חיובים צפויים (${e.basis || ""})`, ref: e.id });
   // חיוב צפוי שמועדו עבר ועדיין "צפוי": לא שולם מבחינתנו, נספר מיד
   for (const e of sheet.expectedPast || []) if (start[e.account])
-    ev.push({ date: addDays(start[e.account].date, 1), account: e.account, amount: -e.amount, label: `${e.type} (מועד עבר)`, type: "tax", certainty: "estimate", src: "גיליון: חיובים צפויים" });
+    ev.push({ date: addDays(start[e.account].date, 1), account: e.account, amount: -e.amount, label: `${e.type} (מועד עבר)`, type: "tax", certainty: "estimate", src: "גיליון: חיובים צפויים", ref: e.id });
 
   const mastercardCards = new Set(recurring.filter((r) => r.ref).map((r) => r.ref));
   for (const r of recurring) {
@@ -110,7 +110,7 @@ export function buildEvents({ start, horizonEnd, recurring, sheet, overrides = {
   }
   // כסף שכבר נכנס לבנק אחרי צילום היתרה (לשונית תשלומים, עם תאריך בנק וחשבון): נמדד, בשני התרחישים
   for (const p of sheet.receipts || []) if (start[p.account] && after(p.account, p.date))
-    ev.push({ date: p.date, account: p.account, amount: p.amount, label: p.label, type: "receipt", certainty: "measured", src: "גיליון: תשלומים (אחרי צילום היתרה)" });
+    ev.push({ date: p.date, account: p.account, amount: p.amount, label: p.label, type: "receipt", certainty: "measured", src: "גיליון: תשלומים (אחרי צילום היתרה)", ref: p.id });
   // תקבולים: רק בתרחיש הצפוי
   for (const r of sheet.receivables) if (r.expected && start["עסקי 151"] && after("עסקי 151", r.expected) && r.expected >= today)
     ev.push({ date: r.expected, account: "עסקי 151", amount: r.open, label: r.client, type: "receipt", certainty: "estimate", basis: r.basis, src: "גיליון: חייבים לי", expectedOnly: true, ref: r.proforma || r.invoice });
