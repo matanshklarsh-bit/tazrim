@@ -16,9 +16,13 @@ export const TAX_KEYS = [/מס הכנסה/, /מע"?מ|מעמ/, /ביטוח לא�
 
 // ---------- זיהוי קבועים ----------
 // קבוצה = חשבון + תיאור (+ מספר כרטיס במסטרקרד) + מוטב. בתוך קבוצה מפרידים לפי יום בחודש.
+// כרטיס שהוחלף: ההיסטוריה של הישן נספרת לחדש, כך שההערכה החודשית ממשיכה בלי הפסקה
+// 1097 בוטל בדצמבר 2026, במקומו 4973 (לפי מתן, 21.12.2026)
+export const CARD_REPLACED = { "1097": "4973" };
+const cardRef = (ref) => CARD_REPLACED[ref] || ref;
 export function groupKey(t) {
   const desc = t.desc.replace(/[\d.,()]+/g, "").trim();
-  return [t.account, desc, desc === "מסטרקרד" ? t.ref : "", t.counterparty || ""].join("|");
+  return [t.account, desc, desc === "מסטרקרד" ? cardRef(t.ref) : "", t.counterparty || ""].join("|");
 }
 const isInternal = (t) => /^העברה/.test(t.desc) && (!t.counterparty || /שקלרש/.test(t.counterparty + (t.details || "")));
 
@@ -53,7 +57,7 @@ export function detectRecurring(bankTxns, today) {
       const day = Math.round(median(c.items.map((t) => +t.date.slice(8))));
       const first = list[0];
       items.push({
-        key: `${key}|${ci}`, account: first.account, desc: first.desc, ref: first.desc === "מסטרקרד" ? first.ref : "",
+        key: `${key}|${ci}`, account: first.account, desc: first.desc, ref: first.desc === "מסטרקרד" ? cardRef(first.ref) : "",
         counterparty: first.counterparty || "", day, period, amount: r2(median(recent)), last, months: months.length,
         weak: months.length < 3, card: CARD_RE.test(first.desc), varies: Math.max(...recent) - Math.min(...recent) > 0.05 * median(recent)
       });
