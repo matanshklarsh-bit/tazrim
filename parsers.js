@@ -50,7 +50,8 @@ export function detect(rows) {
   const flat = rows.slice(0, 12).map((r) => r.map(s).join("|")).join("\n");
   if (flat.includes("תנועות בחשבון") && flat.includes('יתרה בש"ח')) return KINDS.BANK;
   if (flat.includes('סה"כ שווי יתרות')) return KINDS.FX;
-  if (flat.includes("חיובים קרובים") && rows.some((r) => s(r[0]).startsWith("פירוט עבור הכרטיסים"))) return KINDS.ISRACARD;
+  // "חיובים קרובים" לפני מועד החיוב, "חיובים קודמים" אחריו (או בכרטיס שבוטל). אותו מבנה
+  if ((flat.includes("חיובים קרובים") || flat.includes("חיובים קודמים")) && rows.some((r) => s(r[0]).startsWith("פירוט עבור הכרטיסים"))) return KINDS.ISRACARD;
   if (flat.includes("פירוט עסקאות לחשבון") && flat.includes("לכרטיס")) return KINDS.CAL;
   if (flat.includes("4 ספרות אחרונות של כרטיס האשראי")) return KINDS.MAX;
   return null;
